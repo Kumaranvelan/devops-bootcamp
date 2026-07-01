@@ -1,0 +1,95 @@
+# ── Default deny all ─────────────────────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: default-deny-all, namespace: foodapp }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# ── Allow DNS (required for service discovery) ────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: allow-dns-egress, namespace: foodapp }
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+---
+# ── Allow ingress controller → user-service ───────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: allow-user-service-ingress, namespace: foodapp }
+spec:
+  podSelector: { matchLabels: { app: user-service } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports: [{ protocol: TCP, port: 3001 }]
+---
+# ── Allow user-service + ingress → order-service ──────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: allow-order-service-ingress, namespace: foodapp }
+spec:
+  podSelector: { matchLabels: { app: order-service } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: user-service } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports: [{ protocol: TCP, port: 3002 }]
+---
+# ── Allow only order-service → notification-service ───────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: allow-notification-ingress, namespace: foodapp }
+spec:
+  podSelector: { matchLabels: { app: notification-service } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: order-service } }
+      ports: [{ protocol: TCP, port: 3003 }]
+---
+# ── External Secrets — sync AWS Secrets Manager → K8s Secret ─────────────────
+# Install: helm install external-secrets external-secrets/external-secrets -n external-secrets --create-namespace
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata: { name: aws-secrets-manager, namespace: foodapp }
+spec:
+  provider:
+    aws:
+      service: SecretsManager
+      region: ap-south-1
+      auth:
+        jwt:
+          serviceAccountRef: { name: foodapp-sa }
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata: { name: app-secrets, namespace: foodapp }
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { name: aws-secrets-manager, kind: SecretStore }
+  target: { name: app-secrets, creationPolicy: Owner }
+  data:
+    - secretKey: db-password
+      remoteRef: { key: foodapp/app, property: db_password }
+---
+# ── ArgoCD Application (Phase 7) ──────────────────────────────────────────────
+# Install ArgoCD: kubectl create ns argocd && kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: { name: foodapp-prod, namespace: argocd }
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/YOUR_ORG/devops-bootcamp  # CHANGE
+    targetRevision: main
+    path: infra/k8s/overlays/prod
+  destination: { server: https://kubernetes.default.svc, namespace: foodapp }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true]

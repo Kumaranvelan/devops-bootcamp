@@ -1,0 +1,9 @@
+# Ignore local Terraform cache directories
+.terraform/
+
+# Ignore local state files (just in case you ever run local tests)
+*.tfstate
+*.tfstate.*
+
+# Ignore lock file if you don't want to track strict provider versioning
+.terraform.lock.hcl

@@ -1,0 +1,17 @@
+**/.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfplan
+.terraform.lock.hcl
+terraform.tfvars
+node_modules/
+*.pem
+*.key
+.env
+.env*
+kubeconfig
+*-kubeconfig.yaml
+service-account-key.json
+.DS_Store
+.idea/
+.vscode/
